@@ -12,6 +12,18 @@
       "license": "MIT",
       "data_access": "Equipment records it creates in your Celerp database.",
       "network_calls": "None."
+    },
+    {
+      "id": "breezio-au-payroll",
+      "name": "AU Payroll",
+      "description": "Australian payroll: employees, pay runs with PAYG withholding, super and leave, payslip PDFs, ABA bank files and general ledger journals.",
+      "tier": "community",
+      "repo": "https://github.com/maguirelin/breezio",
+      "commit": "9c5dec098506b025ff1819b354a2f894d09315a9",
+      "author": "maguirelin",
+      "license": "LicenseRef-Breezio-Proprietary",
+      "data_access": "Its own aupay_ tables: payer settings, employees (names, dates of birth, tax and super details, pay rates; TFNs and bank account numbers encrypted), pay items and pay runs. Reads the chart of accounts, creates payroll accounts and posts one journal per pay run through Celerp's accounting API.",
+      "network_calls": "None."
     }
   ]
 }
