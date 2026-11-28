@@ -19,7 +19,7 @@
       "description": "Australian payroll: employees, pay runs with PAYG withholding, super and leave, payslip PDFs, ABA bank files and general ledger journals.",
       "tier": "community",
       "repo": "https://github.com/maguirelin/breezio",
-      "commit": "ba6f2593e5c90054e17e2e4635e54f668e214b3f",
+      "commit": "b8de88a8df270758eb33ac192c4fc8dc63027d5c",
       "author": "maguirelin",
       "license": "LicenseRef-Breezio-Proprietary",
       "data_access": "Its own aupay_ tables: payer settings, employees (names, dates of birth, tax and super details, pay rates; TFNs and bank account numbers encrypted), pay items and pay runs. Reads the chart of accounts, creates payroll accounts and posts one journal per pay run through Celerp's accounting API.",
