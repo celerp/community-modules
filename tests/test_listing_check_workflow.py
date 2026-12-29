@@ -129,11 +129,11 @@ class ReadmeRebuild(unittest.TestCase):
     def test_runs_on_push_to_main_and_after_every_merge_run(self):
         # A merge made with a workflow's token starts no push workflow, so the push
         # trigger alone would miss every automatic merge.
-        merge = (WORKFLOWS / "listing-merge.yml").read_text(encoding="utf-8")
-        name = merge.split("name:", 1)[1].split("\n", 1)[0].strip()
+        names = [(WORKFLOWS / f).read_text(encoding="utf-8").split("name:", 1)[1]
+                 .split("\n", 1)[0].strip() for f in ("listing-merge.yml", "listing-sweep.yml")]
         self.assertEqual(self.triggers.split(), [
             "push:", "branches:", "[main]",
-            "workflow_run:", "workflows:", *f"[{name}]".split(), "types:", "[completed]"])
+            "workflow_run:", "workflows:", *f"[{', '.join(names)}]".split(), "types:", "[completed]"])
 
     def test_writes_contents_only(self):
         block = self.text.split("\npermissions:", 1)[1].split("\n\n", 1)[0]

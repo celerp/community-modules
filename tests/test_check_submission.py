@@ -321,9 +321,18 @@ class RepoChecks(Case):
                                  ("pass", [], []))
 
     def test_blank_license_name_fails(self):
-        result = self.custom_license("NOASSERTION", license=" ")
-        self.assertEqual(result.status, "fail", result)
-        self.assertTrue(any("license" in p for p in result.problems), result.problems)
+        for name in (" ", "\u200b", "\u2800", "\u3164", "\u115f", "...", "\u202eTIM"):
+            with self.subTest(name=name):
+                result = self.custom_license("NOASSERTION", license=name)
+                self.assertEqual(result.status, "fail", result)
+                self.assertTrue(any("license is blank" in p for p in result.problems),
+                                result.problems)
+
+    def test_license_name_in_any_language_passes(self):
+        for name in ("Licence propri\u00e9t\u00e9", "\u5c08\u6709\u6388\u6b0a", "\u0e2a\u0e34\u0e17\u0e18\u0e34\u0e4c",
+                     "\u0645\u06cc\u200c\u0634\u0648\u062f"):
+            with self.subTest(name=name):
+                self.assertEqual(self.custom_license("NOASSERTION", license=name).status, "pass")
 
     def test_license_file_github_cannot_name_passes(self):
         self.gh.routes[f"/repos/acme/widgets/license?ref={SHA_A}"] = {"license": None}

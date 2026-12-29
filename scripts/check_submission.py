@@ -38,6 +38,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import unicodedata
 import zipfile
 from dataclasses import dataclass, field
 
@@ -81,6 +82,14 @@ def _q(value: object) -> str:
     """Untrusted text shown inline in a comment."""
     text = " ".join(str(value).split()).replace("`", "'")
     return f"`{text[:200]}`"
+
+
+def _readable(text: str) -> bool:
+    """Whether a person sees this text, and sees it in the order it is written."""
+    fillers = "\u115f\u1160\u3164\uffa0"  # letters to Unicode, blank on screen
+    reordering = ("LRE", "RLE", "LRO", "RLO", "PDF", "LRI", "RLI", "FSI", "PDI")
+    return (any(c.isalnum() and c not in fillers for c in text)
+            and not any(unicodedata.bidirectional(c) in reordering for c in text))
 
 
 def _norm(text: str) -> str:
@@ -198,9 +207,9 @@ def _repo_problems(entry: dict, gh) -> tuple[str, str, list[str]]:
         raise _Stop([f"repo {_q(entry['repo'])} now points to {_q(info.get('full_name'))}. "
                      "Set repo to the repository's current address."])
     problems = []
-    if not entry["license"].strip():
-        problems.append("The entry's license is blank. Name the license in your repository's "
-                        "license file.")
+    if not _readable(entry["license"]):
+        problems.append("The entry's license is blank or cannot be read as written. "
+                        "Name the license in your repository's license file, in visible text.")
     default = info.get("default_branch") or "main"
     try:
         compare = gh.get(f"/repos/{owner}/{name}/compare/{default}...{sha}")

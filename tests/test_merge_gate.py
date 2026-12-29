@@ -412,10 +412,18 @@ class Workflow(unittest.TestCase):
         self.assertIn("workflows: [Listing check]", text)
         self.assertIn("github.event.workflow_run.event == 'pull_request_target'", text)
 
-    def test_runs_on_a_schedule_as_well(self):
-        text = (ROOT / ".github/workflows/listing-merge.yml").read_text()
-        self.assertIn("schedule:", text.split("permissions:", 1)[0])
-        self.assertIn("github.event_name == 'schedule'", text)
+    def test_the_hourly_run_has_a_file_of_its_own(self):
+        # GitHub switches off a workflow with a timer after 60 days without a commit.
+        merge = (ROOT / ".github/workflows/listing-merge.yml").read_text()
+        triggers = merge.split("\non:", 1)[1].split("\npermissions:", 1)[0]
+        self.assertNotIn("schedule:", triggers)
+        self.assertIn("workflow_call:", triggers)
+        self.assertIn("github.event_name == 'schedule'", merge)
+        sweep = (ROOT / ".github/workflows/listing-sweep.yml").read_text()
+        self.assertIn("schedule:", sweep)
+        self.assertIn("uses: ./.github/workflows/listing-merge.yml\n", sweep)
+        permissions = [t.split("\npermissions:", 1)[1].split("\n\n", 1)[0] for t in (merge, sweep)]
+        self.assertEqual(*permissions)
 
 
 if __name__ == "__main__":
