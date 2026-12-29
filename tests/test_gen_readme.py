@@ -1,10 +1,16 @@
 """The README table is generated from index-v2.json and links each pinned commit."""
 from __future__ import annotations
 
+import contextlib
+import io
 import json
+import pathlib
 import string
+import tempfile
 import unittest
+from unittest import mock
 
+import gen_readme
 from fakes import ROOT, SHA_A, entry
 from gen_readme import plain, regenerate
 
@@ -41,6 +47,17 @@ class Regenerate(unittest.TestCase):
         self.assertEqual(len(rows), len(index["modules"]))
         for row, module in zip(rows, index["modules"]):
             self.assertTrue(row.startswith(f"| {plain(module['name'])} |"), row)
+
+    def test_command_writes_the_readme(self):
+        with tempfile.TemporaryDirectory() as tmp, \
+                mock.patch.object(gen_readme, "ROOT", pathlib.Path(tmp)), \
+                contextlib.redirect_stdout(io.StringIO()):
+            root = pathlib.Path(tmp)
+            (root / "README.md").write_text(README, encoding="utf-8")
+            (root / "index-v2.json").write_text(json.dumps({"modules": [entry()]}))
+            self.assertEqual(gen_readme.main(), 0)
+            self.assertEqual((root / "README.md").read_text(encoding="utf-8"),
+                             regenerate(README, {"modules": [entry()]}))
 
 
 ASCII_PUNCTUATION = set(string.punctuation)

@@ -119,7 +119,36 @@ class MergeOutcome(Gate):
         self.run_gate()
         [body] = self.comments()
         self.assertIn("not merged", body)
-        self.assertNotIn("refused", body)
+        self.assertIn("tried again every hour", body)
+
+    def after_the_comment(self) -> list[tuple]:
+        """What the next hourly run writes once the first run's comment is on the page."""
+        [body] = self.comments()
+        self.gh.routes[f"{R}/issues/12/comments?per_page=100"] = [bot_comment(body)]
+        return self.next_run()
+
+    def test_merge_that_did_not_happen_is_tried_again(self):
+        accept = self.gh.put
+        self.put_fails(ApiError("PUT merge: HTTP 503"), merged=False)
+        self.run_gate()
+        self.assertEqual([w[0] for w in self.after_the_comment()], ["PUT"])
+        self.gh.put = accept
+        merge, comment = self.next_run()
+        self.assertEqual(merge[0], "PUT")
+        self.assertIn("listing-run: 77.1", comment[2]["body"])
+
+    def next_run(self) -> list[tuple]:
+        self.gh.writes.clear()
+        handle({}, REPO, self.gh)
+        return self.gh.writes
+
+    def test_draft_is_merged_once_it_is_ready_for_review(self):
+        self.pr["draft"] = True
+        self.assertEqual(self.merges(), [])
+        self.assertIn("Ready for review", self.comments()[0])
+        self.assertEqual(self.after_the_comment(), [])
+        self.pr["draft"] = False
+        self.assertEqual([w[0] for w in self.next_run()], ["PUT", "PATCH"])
 
     def test_job_stopping_at_the_merge_leaves_the_check_unanswered(self):
         self.put_fails(SystemExit(1), merged=False)
@@ -410,6 +439,8 @@ class Workflow(unittest.TestCase):
     def test_follows_the_listing_check(self):
         text = (ROOT / ".github/workflows/listing-merge.yml").read_text()
         self.assertIn("workflows: [Listing check]", text)
+        check = (ROOT / ".github/workflows/listing-check.yml").read_text()
+        self.assertIn("    types: [opened, synchronize, reopened, ready_for_review]\n", check)
         self.assertIn("github.event.workflow_run.event == 'pull_request_target'", text)
 
     def test_the_hourly_run_has_a_file_of_its_own(self):
@@ -420,7 +451,7 @@ class Workflow(unittest.TestCase):
         self.assertIn("workflow_call:", triggers)
         self.assertIn("github.event_name == 'schedule'", merge)
         sweep = (ROOT / ".github/workflows/listing-sweep.yml").read_text()
-        self.assertIn("schedule:", sweep)
+        self.assertRegex(sweep, r"\non:\n  schedule:\n    - cron: \"\d+ \* \* \* \*\"\n")
         self.assertIn("uses: ./.github/workflows/listing-merge.yml\n", sweep)
         permissions = [t.split("\npermissions:", 1)[1].split("\n\n", 1)[0] for t in (merge, sweep)]
         self.assertEqual(*permissions)

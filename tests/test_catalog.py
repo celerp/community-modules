@@ -1,11 +1,18 @@
 """The two catalog files: index.json stays empty, index-v2.json holds every listing."""
 from __future__ import annotations
 
+import contextlib
 import copy
+import io
 import json
+import pathlib
+import sys
+import tempfile
 import unittest
+from unittest import mock
 
 from fakes import ROOT, SHA_A, entry
+import validate_index
 from validate_index import check, check_v1
 
 V1 = {"schema_version": 1, "modules": []}
@@ -32,6 +39,22 @@ class IndexJson(unittest.TestCase):
                     {"schema_version": 1, "modules": [], "extra": 1}, []):
             with self.subTest(doc=doc):
                 self.assertTrue(check_v1(doc))
+
+
+class CommandLine(unittest.TestCase):
+    def test_validator_reads_the_file_with_the_catalogs_own_reader(self):
+        with tempfile.TemporaryDirectory() as tmp, \
+                mock.patch.object(validate_index, "ROOT", pathlib.Path(tmp)), \
+                mock.patch.object(sys, "argv", ["validate_index.py"]), \
+                contextlib.redirect_stdout(io.StringIO()) as out:
+            root = pathlib.Path(tmp)
+            (root / "index.json").write_text(json.dumps(V1))
+            text = json.dumps(v2(entry()))
+            (root / "index-v2.json").write_text(text)
+            self.assertEqual(validate_index.main(), 0, out.getvalue())
+            (root / "index-v2.json").write_text(text.replace('"id"', '"id": "x", "id"'))
+            self.assertEqual(validate_index.main(), 1)
+            self.assertIn("written twice", out.getvalue())
 
 
 class IndexV2(unittest.TestCase):

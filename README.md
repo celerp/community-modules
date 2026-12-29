@@ -123,7 +123,8 @@ anything from either. A listing pull request must:
 - link a **public** GitHub repository, `https://github.com/<owner>/<repository>`,
   whose `commit` is on its default branch;
 - have a license file in the repository, and name that license the same way in
-  your entry and in your module's `PLUGIN_MANIFEST`. **Any license is welcome**:
+  your entry and in your module's `PLUGIN_MANIFEST`. When GitHub recognizes the
+  license, use the short name it shows, such as `MIT` or `Apache-2.0`. **Any license is welcome**:
   open source (MIT, Apache), source-available or proprietary. The people who
   install your module are bound by its terms, so make sure they allow that use;
 - fit Celerp's install limits: an archive of at most 50 MB that unpacks to at

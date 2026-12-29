@@ -244,6 +244,13 @@ class Naming(Case):
         self.rename(name="Beta  tools")
         self.assertFails("Beta Tools")
 
+    def test_id_already_taken_names_the_id(self):
+        self.with_entry(OFFICIAL, dict(NEW, name="Fleet"), dict(EXISTING, id="acmewidgets"))
+        problems = check_submission._taken_name_problems(
+            dict(NEW, name="Fleet"), {"modules": [dict(EXISTING, id="acmewidgets")]})
+        self.assertEqual(len(problems), 1)
+        self.assertIn("Choose another id", problems[0])
+
     def test_manifest_display_name_mentions_celerp(self):
         self.gh.downloads[archive_url()] = module_zip(module_files(display="Celerp Widgets"))
         self.assertFails("Celerp")
@@ -282,10 +289,20 @@ class Naming(Case):
 class EntryText(Case):
     def test_text_nobody_can_read_fails(self):
         for field in ("name", "description", "data_access", "network_calls", "license"):
-            for text in (" ", "!!!", "\u200b", "\u202eenon"):
+            for text in (" ", "!!!", "\u2800", "\u200b", "\u202eenon"):
                 with self.subTest(field=field, text=text):
                     self.with_entry(OFFICIAL, dict(NEW, **{field: text}), EXISTING)
                     self.assertFails(f"The entry's {field} is blank or cannot be read")
+
+    def test_name_in_symbols_goes_to_review(self):
+        base = dict(EXISTING, name="\U0001f527")
+        for name in ("\U0001f4ca", "\u283a\u280a"):
+            with self.subTest(name=name):
+                self.with_entry(OFFICIAL, dict(NEW, name=name), base)
+                result = review(base=files_for(OFFICIAL, base), head=self.head,
+                                changed=self.changed, author="acme", association="NONE",
+                                gh=self.gh, lint=no_lint)
+                self.assertEqual((result.status, result.problems), ("flag", []))
 
     def test_text_in_any_language_passes(self):
         self.with_entry(OFFICIAL, dict(NEW, description="\u0645\u062e\u0632\u0648\u0646 \u5e93\u5b58",
@@ -340,12 +357,14 @@ class CatalogText(Case):
     def test_longest_entry_fits_in_one_listing(self):
         self.with_entry(OFFICIAL, dict(NEW, description="\U0001f600" * 299 + "a",
                                        data_access="\U0001f600" * 499 + "a",
-                                       network_calls="None. " + "\U0001f600" * 494), EXISTING)
+                                       network_calls="None. " + "\U0001f600" * 494,
+                                       tags=["\U0001f600" * 24] * 6,
+                                       homepage="https://example.com/" + "a" * 280), EXISTING)
         self.assertEqual(self.run_review().status, "pass")
 
     def test_deep_nesting_says_what_to_do(self):
         self.head = {"index-v2.json": "[" * 200000 + "]" * 200000}
-        self.assertFails("nested too deeply")
+        self.assertFails("nested too deeply. Follow the form of the other entries")
 
 
 class NonAsciiNames(Case):
@@ -721,6 +740,11 @@ class PullRequestReadAsData(unittest.TestCase):
         _, changed, *_ = check_submission.pull_request_data(9, head)
         self.assertEqual(sorted(changed), ["README.md index-v2.json", "index-v2.json"])
         self.assertTrue(check_submission._scope_problems(changed))
+
+    def test_merge_github_has_not_prepared_says_what_to_do(self):
+        with self.assertRaises(check_submission._Stop) as stop:
+            check_submission.pull_request_data(99, self.head)
+        self.assertIn("Resolve conflicts", " ".join(stop.exception.args[0]))
 
     def test_catalog_replaced_by_a_link_is_refused(self):
         def change(up):

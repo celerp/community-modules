@@ -86,9 +86,10 @@ def _q(value: object) -> str:
 
 def _readable(text: str) -> bool:
     """Whether a person sees this text, and sees it in the order it is written."""
-    fillers = "\u115f\u1160\u3164\uffa0"  # letters to Unicode, blank on screen
+    blank = "\u115f\u1160\u3164\uffa0\u2800"  # letters and symbols to Unicode, blank on screen
     reordering = ("LRE", "RLE", "LRO", "RLO", "PDF", "LRI", "RLI", "FSI", "PDI")
-    return (any(c.isalnum() and c not in fillers for c in text)
+    return (any((c.isalnum() or unicodedata.category(c) == "So") and c not in blank
+                for c in text)
             and not any(unicodedata.bidirectional(c) in reordering for c in text))
 
 
@@ -97,9 +98,10 @@ def _norm(text: str) -> str:
 
 
 def _name_key(text: str) -> str:
-    """What two names are compared by: their letters, marks and digits in any script."""
+    """What two names are compared by: their letters, marks and digits in any script, or
+    the whole name when it has none."""
     return "".join(c for c in text.lower().translate(LOOKALIKE)
-                   if unicodedata.category(c)[0] in "LMN")
+                   if unicodedata.category(c)[0] in "LMN") or text
 
 
 def _owner_of(repo: str) -> str | None:
@@ -208,10 +210,12 @@ def _taken_name_problems(entry: dict, index: dict) -> list[str]:
                 problems.append(
                     f"The id {_q(mid)} or name {_q(name)} matches the official module "
                     f"{_q(other['name'])} ({_q(other['id'])}). Choose a name of your own.")
-        elif (_name_key(name) == _name_key(other["name"])
-              or _name_key(mid) == _name_key(other["id"])):
-            problems.append(f"The name {_q(name)} is too close to the listed module "
-                            f"{_q(other['name'])} ({_q(other['id'])}). Choose another.")
+        else:
+            problems += [f"The {what} {_q(mine)} is too close to the {what} {_q(theirs)} of a "
+                         f"listed module. Choose another {what}."
+                         for what, mine, theirs in (("name", name, other["name"]),
+                                                    ("id", mid, other["id"]))
+                         if _name_key(mine) == _name_key(theirs)]
     return problems
 
 
@@ -253,7 +257,8 @@ def _repo_problems(entry: dict, gh) -> tuple[str, str, list[str]]:
         # other it answers nothing or NOASSERTION, and there is no name to compare.
         if spdx and spdx != "NOASSERTION" and spdx.lower() != entry["license"].lower():
             problems.append(f"The repository's license is {_q(spdx)} but the entry says "
-                            f"{_q(entry['license'])}. Make them the same.")
+                            f"{_q(entry['license'])}. Write the license as {_q(spdx)} in the "
+                            "entry and in the manifest.")
     return owner, name, problems
 
 
@@ -506,13 +511,17 @@ def pull_request_data(number: int, head_sha: str) -> tuple[str, list[str], dict,
     merge = f"refs/listing/{int(number)}"
     default = "refs/listing/default"
     branch = _git("symbolic-ref", "--quiet", "HEAD").strip()
-    _git("fetch", "--no-tags", "--quiet", "origin", f"+refs/pull/{int(number)}/merge:{merge}",
-         f"+{branch}:{default}")
-    parents = _git("rev-list", "--parents", "-n", "1", merge).split()[1:]
+    _git("fetch", "--no-tags", "--quiet", "origin", f"+{branch}:{default}")
+    parents = []
+    if _git("ls-remote", "origin", f"refs/pull/{int(number)}/merge"):
+        _git("fetch", "--no-tags", "--quiet", "origin",
+             f"+refs/pull/{int(number)}/merge:{merge}")
+        parents = _git("rev-list", "--parents", "-n", "1", merge).split()[1:]
     if len(parents) != 2 or parents[1] != head_sha:
         raise _Stop(["GitHub has not prepared a merge of this pull request's latest commit "
                      "(it may conflict with the catalog). Use **Update branch** or **Resolve "
-                     "conflicts** on the pull request page; the check then runs again."])
+                     "conflicts** on the pull request page; the check then runs again. If "
+                     "neither is offered, close and reopen the pull request."])
     base_sha = parents[0]
     if not _is_ancestor(base_sha, "HEAD"):
         if _is_ancestor(base_sha, default):
