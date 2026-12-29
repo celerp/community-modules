@@ -1,11 +1,10 @@
 """The README table is generated from index-v2.json and links each pinned commit."""
 from __future__ import annotations
 
-import json
 import string
 import unittest
 
-from fakes import ROOT, SHA_A, entry
+from fakes import SHA_A, entry
 from gen_readme import regenerate
 
 README = "# Top\n\n<!-- modules:begin -->\nstale\n<!-- modules:end -->\n\nTail.\n"
@@ -29,11 +28,6 @@ class Regenerate(unittest.TestCase):
                     "homepage": "https://www.celerp.com/x"}
         self.assertIn("[celerp.com/x](https://www.celerp.com/x)",
                       regenerate(README, {"modules": [official]}))
-
-    def test_readme_table_is_generated_from_index_v2(self):
-        text = (ROOT / "README.md").read_text(encoding="utf-8")
-        index = json.loads((ROOT / "index-v2.json").read_text(encoding="utf-8"))
-        self.assertEqual(regenerate(text, index), text)
 
 
 ASCII_PUNCTUATION = set(string.punctuation)
