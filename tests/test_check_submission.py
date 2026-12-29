@@ -313,17 +313,17 @@ class RepoChecks(Case):
         self.with_entry(OFFICIAL, dict(NEW, license="Free to use, no resale"), EXISTING)
         return self.run_review()
 
-    def test_custom_license_goes_to_review(self):
-        result = self.custom_license("NOASSERTION")
-        self.assertEqual((result.status, result.problems), ("flag", []), result)
-        self.assertTrue(any("license" in f for f in result.flags), result.flags)
+    def test_license_of_the_authors_own_passes(self):
+        for spdx in ("NOASSERTION", None):
+            with self.subTest(spdx=spdx):
+                result = self.custom_license(spdx)
+                self.assertEqual((result.status, result.problems, result.flags),
+                                 ("pass", [], []))
 
-    def test_unrecognized_license_goes_to_review(self):
-        self.gh.routes.update(repo_routes())
+    def test_license_file_github_cannot_name_passes(self):
         self.gh.routes[f"/repos/acme/widgets/license?ref={SHA_A}"] = {"license": None}
         result = self.run_review()
-        self.assertEqual((result.status, result.problems), ("flag", []), result)
-        self.assertTrue(any("license" in f for f in result.flags), result.flags)
+        self.assertEqual((result.status, result.problems, result.flags), ("pass", [], []))
 
     def test_custom_license_that_differs_from_the_manifest_fails(self):
         self.gh.routes.update(repo_routes(spdx="NOASSERTION"))

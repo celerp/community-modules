@@ -14,8 +14,8 @@ The outcome is one of:
   pass        every check passed; the merge workflow may merge it
   fail        something must change; the comment says what
   flag        checks passed, but a maintainer reviews it first: the code does
-              something a maintainer always reviews, the repository's license is
-              not one GitHub recognizes, or a name uses characters outside ASCII
+              something a maintainer always reviews, or a name uses characters
+              outside ASCII
   maintainer  opened by a maintainer; reviewed by hand, never merged by a bot
 
 In CI, `check_submission.py <result.json>` runs from a checkout of the default
@@ -57,8 +57,8 @@ UNPACKED_CAP_TEXT = "200 MB"
 RESERVED_FILES = (".celerp-premium",)
 # The module template's lint rules, at a fixed commit, with the file's sha256.
 TEMPLATE_REPO = "celerp/celerp-module-template"
-TEMPLATE_COMMIT = "b69e0fa8289731fda74d134f61e7260607a717cd"
-TEMPLATE_LINT_SHA256 = "4f5ee4d9167f05327edf32035da225d21e5466a105d08b0e883d85cd21905e3d"
+TEMPLATE_COMMIT = "e969e40d7a92379f548cae43bfb1920f603e1e42"
+TEMPLATE_LINT_SHA256 = "09085571081089500f929182b325902422b60a798b33934b9e1611b69bb713bf"
 RUN_AGAIN = "Close and reopen this pull request to run the check again."
 NO_NETWORK = re.compile(r"^\s*(none|no network|n/?a)\b", re.I)
 LOOKALIKE = str.maketrans("013457", "oleast")
@@ -183,8 +183,8 @@ def _taken_name_problems(entry: dict, index: dict) -> list[str]:
 
 # ── the creator's repository ─────────────────────────────────────────────────
 
-def _repo_problems(entry: dict, gh) -> tuple[str, str, list[str], list[str]]:
-    """The repository's owner and name, its problems, and its flags."""
+def _repo_problems(entry: dict, gh) -> tuple[str, str, list[str]]:
+    """The repository's owner and name, and its problems."""
     owner, name = REPO_URL.fullmatch(entry["repo"]).groups()
     sha = entry["commit"]
     try:
@@ -197,7 +197,7 @@ def _repo_problems(entry: dict, gh) -> tuple[str, str, list[str], list[str]]:
     if str(info.get("full_name", "")).lower() != f"{owner}/{name}".lower():
         raise _Stop([f"repo {_q(entry['repo'])} now points to {_q(info.get('full_name'))}. "
                      "Set repo to the repository's current address."])
-    problems, flags = [], []
+    problems = []
     default = info.get("default_branch") or "main"
     try:
         compare = gh.get(f"/repos/{owner}/{name}/compare/{default}...{sha}")
@@ -215,13 +215,12 @@ def _repo_problems(entry: dict, gh) -> tuple[str, str, list[str], list[str]]:
         problems.append("The repository has no license file at this commit. Add a LICENSE "
                         "file that matches the license in your entry.")
     else:
-        if not spdx or spdx == "NOASSERTION":
-            flags.append(f"The repository's license file is not a license GitHub recognizes, "
-                         f"so a maintainer reviews it against {_q(entry['license'])}.")
-        elif spdx.lower() != entry["license"].lower():
+        # An author may use any license. GitHub names only the common ones; for any
+        # other it answers nothing or NOASSERTION, and there is no name to compare.
+        if spdx and spdx != "NOASSERTION" and spdx.lower() != entry["license"].lower():
             problems.append(f"The repository's license is {_q(spdx)} but the entry says "
                             f"{_q(entry['license'])}. Make them the same.")
-    return owner, name, problems, flags
+    return owner, name, problems
 
 
 def _is_manifest(data: bytes) -> bool:
@@ -342,7 +341,7 @@ def review(*, base: dict, head: dict, changed: list[str], author: str, associati
         problems += _ownership_problems(entry, old, author)
         problems += _celerp_name_problems({"id": entry["id"], "name": entry["name"]})
         problems += _taken_name_problems(entry, head_index)
-        owner, name, found, flags = _repo_problems(entry, gh)
+        owner, name, found = _repo_problems(entry, gh)
         problems += found
         try:
             archive = gh.download(f"https://codeload.github.com/{owner}/{name}/zip/"

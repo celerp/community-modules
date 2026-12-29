@@ -2,8 +2,8 @@
 """Regenerate the README module table from index-v2.json.
 
 The table between the modules:begin / modules:end markers is generated; edit
-index-v2.json, not the table. .github/workflows/readme.yml runs this after every
-push to the default branch and commits the result when it changed.
+index-v2.json, not the table. .github/workflows/readme.yml runs this after
+every merge and commits the result when it changed.
 
 Text from a listing is shown as plain text: every Markdown character in it is
 escaped, so it cannot become a link, an image, HTML or formatting. Only the

@@ -122,10 +122,10 @@ anything from either. A listing pull request must:
   it updates;
 - link a **public** GitHub repository, `https://github.com/<owner>/<repository>`,
   whose `commit` is on its default branch;
-- state a **clear license** that matches the repository's license file and the
-  `license` in your module's `PLUGIN_MANIFEST`. Open-source (MIT, Apache) is
-  welcome. A license GitHub does not recognize, for example a source-available
-  "free to use, no resale" license, is reviewed by a maintainer before listing;
+- have a license file in the repository, and name that license the same way in
+  your entry and in your module's `PLUGIN_MANIFEST`. **Any license is welcome**:
+  open source (MIT, Apache), source-available or proprietary. The people who
+  install your module are bound by its terms, so make sure they allow that use;
 - fit Celerp's install limits: an archive of at most 50 MB that unpacks to at
   most 200 MB, with only regular files (no symbolic links);
 - hold one module, in a folder named after the `id` (or at the repository
