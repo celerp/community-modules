@@ -38,7 +38,7 @@
           "pattern": "^[0-9a-f]{40}$",
           "description": "The full 40-character commit of repo that this listing is for: the listing check runs on it and the Source link points to it. Required with repo; an update is a new commit."
         },
-        "homepage": { "type": "string", "pattern": "^https://" },
+        "homepage": { "type": "string", "maxLength": 300, "pattern": "^https://" },
         "author": { "type": "string", "minLength": 1, "maxLength": 80 },
         "license": { "type": "string", "minLength": 1, "maxLength": 60 },
         "version": {
@@ -64,6 +64,7 @@
         },
         "feedback": {
           "type": "string",
+          "maxLength": 300,
           "pattern": "^https://",
           "description": "Where to share experiences: the module's Discussion in this repo."
         },

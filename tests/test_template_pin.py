@@ -54,6 +54,17 @@ class PinnedTemplateLint(unittest.TestCase):
                 dest.write_bytes(git("show", f"{commit}:{name}"))
             self.assertEqual(lint(pathlib.Path(tmp) / SAMPLE), [])
 
+    def test_module_with_help_pages_passes_the_pinned_lint(self):
+        lint = template_lint(FakeGitHub(downloads={LINT_URL: self.source}))
+        names = git("ls-tree", "-r", "--name-only", TEMPLATE_COMMIT, f"{SAMPLE}/").decode().split()
+        self.assertIn('"help"', git("show", f"{TEMPLATE_COMMIT}:{SAMPLE}/__init__.py").decode())
+        with tempfile.TemporaryDirectory() as tmp:
+            for name in names:
+                dest = pathlib.Path(tmp) / name
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                dest.write_bytes(git("show", f"{TEMPLATE_COMMIT}:{name}"))
+            self.assertEqual(lint(pathlib.Path(tmp) / SAMPLE), [])
+
 
 if __name__ == "__main__":
     unittest.main()

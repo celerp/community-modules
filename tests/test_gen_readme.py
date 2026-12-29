@@ -1,12 +1,18 @@
 """The README table is generated from index-v2.json and links each pinned commit."""
 from __future__ import annotations
 
+import contextlib
+import io
 import json
+import pathlib
 import string
+import tempfile
 import unittest
+from unittest import mock
 
+import gen_readme
 from fakes import ROOT, SHA_A, entry
-from gen_readme import regenerate
+from gen_readme import plain, regenerate
 
 README = "# Top\n\n<!-- modules:begin -->\nstale\n<!-- modules:end -->\n\nTail.\n"
 
@@ -30,10 +36,28 @@ class Regenerate(unittest.TestCase):
         self.assertIn("[celerp.com/x](https://www.celerp.com/x)",
                       regenerate(README, {"modules": [official]}))
 
-    def test_readme_table_is_generated_from_index_v2(self):
+    def test_the_real_catalog_replaces_a_stale_table_in_the_real_readme(self):
+        begin, end = "<!-- modules:begin -->", "<!-- modules:end -->"
         text = (ROOT / "README.md").read_text(encoding="utf-8")
         index = json.loads((ROOT / "index-v2.json").read_text(encoding="utf-8"))
-        self.assertEqual(regenerate(text, index), text)
+        top, tail = text.split(begin)[0], text.split(end)[1]
+        table = regenerate(f"{top}{begin}\nstale\n{end}{tail}", index)
+        self.assertEqual((table.split(begin)[0], table.split(end)[1]), (top, tail))
+        rows = table.split(begin)[1].split(end)[0].strip().splitlines()[2:]
+        self.assertEqual(len(rows), len(index["modules"]))
+        for row, module in zip(rows, index["modules"]):
+            self.assertTrue(row.startswith(f"| {plain(module['name'])} |"), row)
+
+    def test_command_writes_the_readme(self):
+        with tempfile.TemporaryDirectory() as tmp, \
+                mock.patch.object(gen_readme, "ROOT", pathlib.Path(tmp)), \
+                contextlib.redirect_stdout(io.StringIO()):
+            root = pathlib.Path(tmp)
+            (root / "README.md").write_text(README, encoding="utf-8")
+            (root / "index-v2.json").write_text(json.dumps({"modules": [entry()]}))
+            self.assertEqual(gen_readme.main(), 0)
+            self.assertEqual((root / "README.md").read_text(encoding="utf-8"),
+                             regenerate(README, {"modules": [entry()]}))
 
 
 ASCII_PUNCTUATION = set(string.punctuation)

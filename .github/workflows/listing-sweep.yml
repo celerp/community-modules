@@ -1,0 +1,18 @@
+name: Merge waiting listings
+
+# Every hour, runs "Merge listing" for any passed listing whose own merge run was
+# lost. The timer has a file of its own because GitHub switches off a workflow with
+# a timer after 60 days without a commit, which must not stop "Merge listing".
+on:
+  schedule:
+    - cron: "17 * * * *"
+
+permissions:
+  contents: write
+  pull-requests: write
+  issues: write
+  actions: read
+
+jobs:
+  merge:
+    uses: ./.github/workflows/listing-merge.yml

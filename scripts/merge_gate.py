@@ -9,8 +9,8 @@ Each run, and an hourly scheduled run, handles every open pull request whose
 latest completed check has no outcome yet, not only the one that triggered it.
 The outcome comment records the check run it answers, so a check is handled
 once even when the run that was started for it never ran. For a pass it is
-written once the merge's outcome is known, so a run that stops before then is
-retried.
+recorded once the merge has happened, so a run that stops before then, a merge
+GitHub did not accept and a draft are tried again.
 
 The check runs on pull_request_target from the default branch, so its result
 comes from this repository's own scripts; only a run of that workflow, for
@@ -57,7 +57,11 @@ BRANCH_MOVED = ("## Listing check: run again\n\n"
                 "The catalog changed after this check ran, so it was not merged. Close and "
                 "reopen this pull request to check it against the current catalog.\n")
 NOT_MERGED = ("## Listing check: not merged\n\n"
-              "The check passed but the merge did not go through. A maintainer will look at it.\n")
+              "The check passed, but GitHub did not accept the merge. It is tried again every "
+              "hour; there is nothing for you to do.\n")
+DRAFT = ("## Listing check: passed\n\n"
+         "This pull request is a draft. Choose **Ready for review** on the pull request page "
+         "and it is merged automatically.\n")
 
 
 def _artifact_result(gh, base: str, run_id: int) -> dict | None:
@@ -125,10 +129,14 @@ def _handle_pr(gh, base: str, default: str, number: int, maintainers: set[str]) 
         return
     run, result = check
 
-    def say(text: str) -> None:
-        """Write the outcome into this pull request's one gate comment."""
+    def say(text: str, *, answered: bool = True) -> None:
+        """Write the outcome into this pull request's one gate comment. Unless it answers
+        the check, the next gate run takes the check up again."""
         nonlocal existing
-        body = f"{MARKER}\n{_run_marker(run)}\n{text[:MAX_COMMENT_CHARS]}"
+        mark = f"{_run_marker(run)}\n" if answered else ""
+        body = f"{MARKER}\n{mark}{text[:MAX_COMMENT_CHARS]}"
+        if existing and existing.get("body") == body:
+            return
         if existing and existing.get("id"):
             gh.patch(f"{base}/issues/comments/{existing['id']}", {"body": body})
         else:
@@ -164,12 +172,15 @@ def _handle_pr(gh, base: str, default: str, number: int, maintainers: set[str]) 
     if gh.get(f"{base}/branches/{default}")["commit"]["sha"] != result["base_sha"]:
         say(BRANCH_MOVED)
         return
+    if pr.get("draft"):
+        say(DRAFT, answered=False)
+        return
     try:
         gh.put(f"{base}/pulls/{number}/merge", {"merge_method": "squash", "sha": head})
     except ApiError:
         # The answer can be lost after GitHub merged, so ask again before saying no.
         if not gh.get(f"{base}/pulls/{number}").get("merged"):
-            say(NOT_MERGED)
+            say(NOT_MERGED, answered=False)
             return
     say(result["comment"])
 

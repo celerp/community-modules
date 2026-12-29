@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import copy
+import json
 import pathlib
 import subprocess
 import tempfile
@@ -243,9 +244,127 @@ class Naming(Case):
         self.rename(name="Beta  tools")
         self.assertFails("Beta Tools")
 
+    def test_id_already_taken_names_the_id(self):
+        self.with_entry(OFFICIAL, dict(NEW, name="Fleet"), dict(EXISTING, id="acmewidgets"))
+        problems = check_submission._taken_name_problems(
+            dict(NEW, name="Fleet"), {"modules": [dict(EXISTING, id="acmewidgets")]})
+        self.assertEqual(len(problems), 1)
+        self.assertIn("Choose another id", problems[0])
+
     def test_manifest_display_name_mentions_celerp(self):
         self.gh.downloads[archive_url()] = module_zip(module_files(display="Celerp Widgets"))
         self.assertFails("Celerp")
+
+
+    def test_celerp_written_with_lookalike_strokes(self):
+        for name in ("CeIerp Payroll", "Ce|erp Pro", "C.e.l.e.r.p", "My Cel-ERP", "MyCe1erp"):
+            with self.subTest(name=name):
+                self.with_entry(OFFICIAL, dict(NEW, name=name), EXISTING)
+                self.assertFails("Celerp")
+
+    def test_names_that_only_run_into_erp_pass(self):
+        for name in ("Excel ERP Import", "Parcel-ERP", "Finance | ERP", "Invoice I ERP",
+                     "Finance! ERP"):
+            with self.subTest(name=name):
+                self.with_entry(OFFICIAL, dict(NEW, name=name), EXISTING)
+                self.assertEqual(self.run_review().status, "pass")
+
+    def test_names_in_other_scripts_are_compared_by_their_own_letters(self):
+        for listed, name in (("\u5e93\u5b58", "\u85aa\u8d44"),
+                             ("\u5e93\u5b58 A", "\u85aa\u8d44 A"),
+                             ("\u092e\u0932", "\u092e\u093e\u0932")):
+            with self.subTest(name=name):
+                self.with_entry(OFFICIAL, dict(NEW, name=name), dict(EXISTING, name=listed))
+                base = files_for(OFFICIAL, dict(EXISTING, name=listed))
+                result = review(base=base, head=self.head, changed=self.changed, author="acme",
+                                association="NONE", gh=self.gh, lint=no_lint)
+                self.assertEqual((result.status, result.problems), ("flag", []))
+                self.with_entry(OFFICIAL, dict(NEW, name=f"{listed}!"),
+                                dict(EXISTING, name=listed))
+                result = review(base=base, head=self.head, changed=self.changed, author="acme",
+                                association="NONE", gh=self.gh, lint=no_lint)
+                self.assertTrue(any("too close" in p for p in result.problems), result)
+
+
+class EntryText(Case):
+    def test_text_nobody_can_read_fails(self):
+        for field in ("name", "description", "data_access", "network_calls", "license"):
+            for text in (" ", "!!!", "\u2800", "\u200b", "\u202eenon"):
+                with self.subTest(field=field, text=text):
+                    self.with_entry(OFFICIAL, dict(NEW, **{field: text}), EXISTING)
+                    self.assertFails(f"The entry's {field} is blank or cannot be read")
+
+    def test_name_in_symbols_goes_to_review(self):
+        base = dict(EXISTING, name="\U0001f527")
+        for name in ("\U0001f4ca", "\u283a\u280a"):
+            with self.subTest(name=name):
+                self.with_entry(OFFICIAL, dict(NEW, name=name), base)
+                result = review(base=files_for(OFFICIAL, base), head=self.head,
+                                changed=self.changed, author="acme", association="NONE",
+                                gh=self.gh, lint=no_lint)
+                self.assertEqual((result.status, result.problems), ("flag", []))
+
+    def test_text_in_any_language_passes(self):
+        self.with_entry(OFFICIAL, dict(NEW, description="\u0645\u062e\u0632\u0648\u0646 \u5e93\u5b58",
+                                       data_access="Donn\u00e9es \U0001f600"), EXISTING)
+        self.assertEqual(self.run_review().status, "pass")
+
+
+class CatalogText(Case):
+    def test_field_written_twice(self):
+        text = self.head["index-v2.json"]
+        for old, new in (('"name": "Beta Tools"', '"name": "Other", "name": "Beta Tools"'),
+                         ('"modules":', '"modules": [], "modules":')):
+            with self.subTest(new=new):
+                self.assertEqual(text.count(old), 1)
+                self.head = {"index-v2.json": text.replace(old, new)}
+                self.assertFails("written twice")
+
+    def test_one_listing_cannot_fill_the_catalog(self):
+        text = self.head["index-v2.json"]
+        for pad, needle in ((" " * 2 * len(text), "blank space"),
+                            ("\r\n" * len(text), "blank space"),
+                            (" " * 600 * 1024, "larger than 512 KB")):
+            with self.subTest(needle=needle):
+                self.head = {"index-v2.json": text + pad}
+                self.assertFails(needle)
+
+    def test_blank_space_in_the_catalog_leaves_room_for_the_next_author(self):
+        def padded(text):
+            return text + " " * (2 * len(json.dumps(json.loads(text), indent=2)) - len(text))
+        before = padded(BASE["index-v2.json"])
+        self.assertEqual(check_submission.read_catalog(before), json.loads(before))
+        added = self.head["index-v2.json"]
+        added += " " * (len(before) - len(BASE["index-v2.json"]))
+        result = review(base={"index-v2.json": before}, head={"index-v2.json": added},
+                        changed=self.changed, author="acme", association="NONE", gh=self.gh,
+                        lint=no_lint)
+        self.assertEqual(result.status, "pass", result)
+
+    def test_any_editors_formatting_passes(self):
+        catalog = json.loads(self.head["index-v2.json"])
+        for text in (json.dumps(catalog), json.dumps(catalog, indent=8),
+                     json.dumps(catalog, indent="\t"),
+                     json.dumps(catalog, indent=4).replace("\n", "\r\n")):
+            with self.subTest(text=text[:20]):
+                self.head = {"index-v2.json": text}
+                self.assertEqual(self.run_review().status, "pass")
+
+    def test_byte_order_mark_says_what_to_do(self):
+        self.head = {"index-v2.json": "\ufeff" + self.head["index-v2.json"]}
+        self.assertFails("byte order mark")
+
+    def test_longest_entry_fits_in_one_listing(self):
+        self.with_entry(OFFICIAL, dict(NEW, description="\U0001f600" * 299 + "a",
+                                       data_access="\U0001f600" * 499 + "a",
+                                       network_calls="None. " + "\U0001f600" * 494,
+                                       tags=["\U0001f600" * 24] * 6,
+                                       homepage="https://example.com/" + "a" * 280), EXISTING)
+        self.assertEqual(self.run_review().status, "pass")
+
+    def test_deep_nesting_says_what_to_do(self):
+        self.head = {"index-v2.json": "[" * 200000 + "]" * 200000}
+        self.assertFails("nested too deeply. Follow the form of the other entries")
 
 
 class NonAsciiNames(Case):
@@ -307,23 +426,37 @@ class RepoChecks(Case):
         result = self.run_review()
         self.assertEqual((result.status, result.problems, result.flags), ("pass", [], []))
 
-    def custom_license(self, spdx):
-        self.gh.routes.update(repo_routes(spdx=spdx))
-        self.gh.downloads[archive_url()] = module_zip(module_files(license="Free to use, no resale"))
-        self.with_entry(OFFICIAL, dict(NEW, license="Free to use, no resale"), EXISTING)
+    def custom_license(self, spdx, license="Free to use, no resale"):
+        self.gh.routes[f"/repos/acme/widgets/license?ref={SHA_A}"] = {"license": {"spdx_id": spdx}}
+        self.gh.downloads[archive_url()] = module_zip(module_files(license=license))
+        self.with_entry(OFFICIAL, dict(NEW, license=license), EXISTING)
         return self.run_review()
 
-    def test_custom_license_goes_to_review(self):
-        result = self.custom_license("NOASSERTION")
-        self.assertEqual((result.status, result.problems), ("flag", []), result)
-        self.assertTrue(any("license" in f for f in result.flags), result.flags)
+    def test_license_of_the_authors_own_passes(self):
+        for spdx in ("NOASSERTION", None):
+            with self.subTest(spdx=spdx):
+                result = self.custom_license(spdx)
+                self.assertEqual((result.status, result.problems, result.flags),
+                                 ("pass", [], []))
 
-    def test_unrecognized_license_goes_to_review(self):
-        self.gh.routes.update(repo_routes())
+    def test_blank_license_name_fails(self):
+        for name in (" ", "\u200b", "\u2800", "\u3164", "\u115f", "...", "\u202eTIM", "\u2067TIM"):
+            with self.subTest(name=name):
+                result = self.custom_license("NOASSERTION", license=name)
+                self.assertEqual(result.status, "fail", result)
+                self.assertTrue(any("license is blank" in p for p in result.problems),
+                                result.problems)
+
+    def test_license_name_in_any_language_passes(self):
+        for name in ("Licence propri\u00e9t\u00e9", "\u5c08\u6709\u6388\u6b0a", "\u0e2a\u0e34\u0e17\u0e18\u0e34\u0e4c",
+                     "\u0645\u06cc\u200c\u0634\u0648\u062f"):
+            with self.subTest(name=name):
+                self.assertEqual(self.custom_license("NOASSERTION", license=name).status, "pass")
+
+    def test_license_file_github_cannot_name_passes(self):
         self.gh.routes[f"/repos/acme/widgets/license?ref={SHA_A}"] = {"license": None}
         result = self.run_review()
-        self.assertEqual((result.status, result.problems), ("flag", []), result)
-        self.assertTrue(any("license" in f for f in result.flags), result.flags)
+        self.assertEqual((result.status, result.problems, result.flags), ("pass", [], []))
 
     def test_custom_license_that_differs_from_the_manifest_fails(self):
         self.gh.routes.update(repo_routes(spdx="NOASSERTION"))
@@ -607,6 +740,33 @@ class PullRequestReadAsData(unittest.TestCase):
         _, changed, *_ = check_submission.pull_request_data(9, head)
         self.assertEqual(sorted(changed), ["README.md index-v2.json", "index-v2.json"])
         self.assertTrue(check_submission._scope_problems(changed))
+
+    def test_merge_github_has_not_prepared_says_what_to_do(self):
+        with self.assertRaises(check_submission._Stop) as stop:
+            check_submission.pull_request_data(99, self.head)
+        self.assertIn("Resolve conflicts", " ".join(stop.exception.args[0]))
+
+    def test_catalog_replaced_by_a_link_is_refused(self):
+        def change(up):
+            (up / "index-v2.json").unlink()
+            (up / "index-v2.json").symlink_to('{"schema_version": 2, "modules": []}')
+        self.assertStops(11, change, "regular file")
+
+    def test_removed_catalog_is_refused(self):
+        self.assertStops(12, lambda up: (up / "index-v2.json").unlink(), "regular file")
+
+    def test_catalog_that_is_not_utf8_says_so(self):
+        self.assertStops(13, lambda up: (up / "index-v2.json").write_bytes(b"caf\xe9\n"), "UTF-8")
+
+    def test_line_endings_are_read_as_they_are(self):
+        head = self.merge_onto_main(14, lambda up: (up / "index-v2.json").write_bytes(b"a\r\n"))
+        self.assertEqual(check_submission.pull_request_data(14, head)[3]["index-v2.json"], "a\r\n")
+
+    def assertStops(self, number, change, needle):
+        head = self.merge_onto_main(number, change)
+        with self.assertRaises(check_submission._Stop) as stop:
+            check_submission.pull_request_data(number, head)
+        self.assertIn(needle, " ".join(stop.exception.args[0]))
 
     def test_catalog_that_moved_after_the_checkout_asks_to_run_again(self):
         (self.up / "later.txt").write_text("x\n")

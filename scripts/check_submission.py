@@ -14,8 +14,8 @@ The outcome is one of:
   pass        every check passed; the merge workflow may merge it
   fail        something must change; the comment says what
   flag        checks passed, but a maintainer reviews it first: the code does
-              something a maintainer always reviews, the repository's license is
-              not one GitHub recognizes, or a name uses characters outside ASCII
+              something a maintainer always reviews, or a name uses characters
+              outside ASCII
   maintainer  opened by a maintainer; reviewed by hand, never merged by a bot
 
 In CI, `check_submission.py <result.json>` runs from a checkout of the default
@@ -38,13 +38,14 @@ import stat
 import subprocess
 import sys
 import tempfile
+import unicodedata
 import zipfile
 from dataclasses import dataclass, field
 
 from github_api import ApiError, GitHub, NotFound, TooLarge
 from listing import CATALOG, CODEOWNERS, LISTING_FILES, code_owners, is_maintainer
 from scan_module import KINDS, manifest_node, read_manifest, scan_folder
-from validate_index import REPO_URL, check as validate
+from validate_index import REPO_URL, check as validate, read_catalog
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 MB = 1024 * 1024
@@ -57,8 +58,8 @@ UNPACKED_CAP_TEXT = "200 MB"
 RESERVED_FILES = (".celerp-premium",)
 # The module template's lint rules, at a fixed commit, with the file's sha256.
 TEMPLATE_REPO = "celerp/celerp-module-template"
-TEMPLATE_COMMIT = "b69e0fa8289731fda74d134f61e7260607a717cd"
-TEMPLATE_LINT_SHA256 = "4f5ee4d9167f05327edf32035da225d21e5466a105d08b0e883d85cd21905e3d"
+TEMPLATE_COMMIT = "e969e40d7a92379f548cae43bfb1920f603e1e42"
+TEMPLATE_LINT_SHA256 = "09085571081089500f929182b325902422b60a798b33934b9e1611b69bb713bf"
 RUN_AGAIN = "Close and reopen this pull request to run the check again."
 NO_NETWORK = re.compile(r"^\s*(none|no network|n/?a)\b", re.I)
 LOOKALIKE = str.maketrans("013457", "oleast")
@@ -83,8 +84,24 @@ def _q(value: object) -> str:
     return f"`{text[:200]}`"
 
 
+def _readable(text: str) -> bool:
+    """Whether a person sees this text, and sees it in the order it is written."""
+    blank = "\u115f\u1160\u3164\uffa0\u2800"  # letters and symbols to Unicode, blank on screen
+    reordering = ("LRE", "RLE", "LRO", "RLO", "PDF", "LRI", "RLI", "FSI", "PDI")
+    return (any((c.isalnum() or unicodedata.category(c) == "So") and c not in blank
+                for c in text)
+            and not any(unicodedata.bidirectional(c) in reordering for c in text))
+
+
 def _norm(text: str) -> str:
     return re.sub(r"[^a-z0-9]", "", str(text).lower().translate(LOOKALIKE))
+
+
+def _name_key(text: str) -> str:
+    """What two names are compared by: their letters, marks and digits in any script, or
+    the whole name when it has none."""
+    return "".join(c for c in text.lower().translate(LOOKALIKE)
+                   if unicodedata.category(c)[0] in "LMN") or text
 
 
 def _owner_of(repo: str) -> str | None:
@@ -151,10 +168,27 @@ def _ownership_problems(entry: dict, old: dict | None, author: str) -> list[str]
     return problems
 
 
+def _text_problems(entry: dict) -> list[str]:
+    fields = {"name": "", "description": "", "data_access": "", "network_calls": "",
+              "license": " Name the license in your repository's license file."}
+    return [f"The entry's {name} is blank or cannot be read as written. Use visible text "
+            f"without hidden text-direction characters.{more}"
+            for name, more in fields.items() if not _readable(entry[name])]
+
+
+def _says_celerp(text: str) -> bool:
+    """Whether a word contains Celerp, or words from the start of one spell it: "My Celerp"
+    and "C.e.l.e.r.p", but not "Excel ERP"."""
+    strokes = re.sub(r"(?<=[A-Za-z0-9])[I|](?=[A-Za-z0-9])", "l", text)
+    words = [_norm(word) for word in re.split(r"[^A-Za-z0-9]+", strokes)]
+    return any("celerp" in word or "".join(words[i:]).startswith("celerp")
+               for i, word in enumerate(words))
+
+
 def _celerp_name_problems(labels: dict[str, str]) -> list[str]:
     return [f"The {label} {_q(value)} contains Celerp or a lookalike. Only Celerp's own "
             "modules may use that name; choose your own."
-            for label, value in labels.items() if "celerp" in _norm(value)]
+            for label, value in labels.items() if _says_celerp(value)]
 
 
 def _non_ascii_flags(labels: dict[str, str]) -> list[str]:
@@ -171,20 +205,24 @@ def _taken_name_problems(entry: dict, index: dict) -> list[str]:
             continue
         if other["tier"] == "official":
             short = other["id"].removeprefix("celerp-")
-            if {_norm(mid), _norm(name)} & {_norm(short), _norm(other["name"])}:
+            if ({_name_key(mid), _name_key(name)}
+                    & {_name_key(short), _name_key(other["name"])}):
                 problems.append(
                     f"The id {_q(mid)} or name {_q(name)} matches the official module "
                     f"{_q(other['name'])} ({_q(other['id'])}). Choose a name of your own.")
-        elif _norm(name) == _norm(other["name"]) or _norm(mid) == _norm(other["id"]):
-            problems.append(f"The name {_q(name)} is too close to the listed module "
-                            f"{_q(other['name'])} ({_q(other['id'])}). Choose another.")
+        else:
+            problems += [f"The {what} {_q(mine)} is too close to the {what} {_q(theirs)} of a "
+                         f"listed module. Choose another {what}."
+                         for what, mine, theirs in (("name", name, other["name"]),
+                                                    ("id", mid, other["id"]))
+                         if _name_key(mine) == _name_key(theirs)]
     return problems
 
 
 # ── the creator's repository ─────────────────────────────────────────────────
 
-def _repo_problems(entry: dict, gh) -> tuple[str, str, list[str], list[str]]:
-    """The repository's owner and name, its problems, and its flags."""
+def _repo_problems(entry: dict, gh) -> tuple[str, str, list[str]]:
+    """The repository's owner and name, and its problems."""
     owner, name = REPO_URL.fullmatch(entry["repo"]).groups()
     sha = entry["commit"]
     try:
@@ -197,7 +235,7 @@ def _repo_problems(entry: dict, gh) -> tuple[str, str, list[str], list[str]]:
     if str(info.get("full_name", "")).lower() != f"{owner}/{name}".lower():
         raise _Stop([f"repo {_q(entry['repo'])} now points to {_q(info.get('full_name'))}. "
                      "Set repo to the repository's current address."])
-    problems, flags = [], []
+    problems = []
     default = info.get("default_branch") or "main"
     try:
         compare = gh.get(f"/repos/{owner}/{name}/compare/{default}...{sha}")
@@ -215,13 +253,13 @@ def _repo_problems(entry: dict, gh) -> tuple[str, str, list[str], list[str]]:
         problems.append("The repository has no license file at this commit. Add a LICENSE "
                         "file that matches the license in your entry.")
     else:
-        if not spdx or spdx == "NOASSERTION":
-            flags.append(f"The repository's license file is not a license GitHub recognizes, "
-                         f"so a maintainer reviews it against {_q(entry['license'])}.")
-        elif spdx.lower() != entry["license"].lower():
+        # An author may use any license. GitHub names only the common ones; for any
+        # other it answers nothing or NOASSERTION, and there is no name to compare.
+        if spdx and spdx != "NOASSERTION" and spdx.lower() != entry["license"].lower():
             problems.append(f"The repository's license is {_q(spdx)} but the entry says "
-                            f"{_q(entry['license'])}. Make them the same.")
-    return owner, name, problems, flags
+                            f"{_q(entry['license'])}. Write the license as {_q(spdx)} in the "
+                            "entry and in the manifest.")
+    return owner, name, problems
 
 
 def _is_manifest(data: bytes) -> bool:
@@ -329,10 +367,10 @@ def review(*, base: dict, head: dict, changed: list[str], author: str, associati
     notes: list[str] = []
     try:
         try:
-            head_index = json.loads(head[CATALOG])
-            base_index = json.loads(base[CATALOG])
+            head_index = read_catalog(head[CATALOG])
         except ValueError as exc:
-            raise _Stop([f"{CATALOG} is not valid JSON: {exc}"]) from None
+            raise _Stop([f"{CATALOG}: {exc}"]) from None
+        base_index = json.loads(base[CATALOG])
         invalid = validate(head_index)
         if invalid:
             raise _Stop([f"{CATALOG}: {p}" for p in invalid])
@@ -340,9 +378,10 @@ def review(*, base: dict, head: dict, changed: list[str], author: str, associati
         entry_id = entry["id"]
         problems += found
         problems += _ownership_problems(entry, old, author)
+        problems += _text_problems(entry)
         problems += _celerp_name_problems({"id": entry["id"], "name": entry["name"]})
         problems += _taken_name_problems(entry, head_index)
-        owner, name, found, flags = _repo_problems(entry, gh)
+        owner, name, found = _repo_problems(entry, gh)
         problems += found
         try:
             archive = gh.download(f"https://codeload.github.com/{owner}/{name}/zip/"
@@ -426,8 +465,20 @@ def comment(result: Result) -> str:
 # ── CI entry point ───────────────────────────────────────────────────────────
 
 def _git(*args: str) -> str:
-    return subprocess.run(["git", *args], cwd=ROOT, check=True, capture_output=True,
-                          text=True).stdout
+    return subprocess.run(["git", *args], cwd=ROOT, check=True,
+                          capture_output=True).stdout.decode("utf-8")
+
+
+def _listing_file(commit: str, path: str) -> str:
+    """The file's text at commit. A link or folder in its place would be read as something
+    else by every later step, so only a regular file is accepted."""
+    if not _git("ls-tree", commit, "--", path).startswith("100"):
+        raise _Stop([f"{path} must stay a regular file. Restore it from the default branch and "
+                     "add your entry to it."])
+    try:
+        return _git("show", f"{commit}:{path}")
+    except UnicodeDecodeError:
+        raise _Stop([f"{path} is not UTF-8 text. Save it as UTF-8 and push again."]) from None
 
 
 def _is_ancestor(commit: str, of: str) -> bool:
@@ -460,13 +511,17 @@ def pull_request_data(number: int, head_sha: str) -> tuple[str, list[str], dict,
     merge = f"refs/listing/{int(number)}"
     default = "refs/listing/default"
     branch = _git("symbolic-ref", "--quiet", "HEAD").strip()
-    _git("fetch", "--no-tags", "--quiet", "origin", f"+refs/pull/{int(number)}/merge:{merge}",
-         f"+{branch}:{default}")
-    parents = _git("rev-list", "--parents", "-n", "1", merge).split()[1:]
+    _git("fetch", "--no-tags", "--quiet", "origin", f"+{branch}:{default}")
+    parents = []
+    if _git("ls-remote", "origin", f"refs/pull/{int(number)}/merge"):
+        _git("fetch", "--no-tags", "--quiet", "origin",
+             f"+refs/pull/{int(number)}/merge:{merge}")
+        parents = _git("rev-list", "--parents", "-n", "1", merge).split()[1:]
     if len(parents) != 2 or parents[1] != head_sha:
         raise _Stop(["GitHub has not prepared a merge of this pull request's latest commit "
                      "(it may conflict with the catalog). Use **Update branch** or **Resolve "
-                     "conflicts** on the pull request page; the check then runs again."])
+                     "conflicts** on the pull request page; the check then runs again. If "
+                     "neither is offered, close and reopen the pull request."])
     base_sha = parents[0]
     if not _is_ancestor(base_sha, "HEAD"):
         if _is_ancestor(base_sha, default):
@@ -475,7 +530,7 @@ def pull_request_data(number: int, head_sha: str) -> tuple[str, list[str], dict,
     changed = [f for f in _git("diff", "-z", "--name-only", "--no-renames", base_sha,
                                merge).split("\0") if f]
     base = {f: _git("show", f"{base_sha}:{f}") for f in LISTING_FILES}
-    head = {f: _git("show", f"{merge}:{f}") for f in LISTING_FILES}
+    head = {f: _listing_file(merge, f) for f in LISTING_FILES}
     owners = code_owners(_git("show", f"{base_sha}:{CODEOWNERS}"))
     return base_sha, changed, base, head, owners
 

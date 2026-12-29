@@ -3,7 +3,8 @@ name: Validate catalog
 # Runs this repository's tests and validates the catalog: index-v2.json (schema +
 # policy rules) and index.json (the earlier format, kept empty).
 # Read-only. Listing pull requests are checked by the "Listing check" workflow,
-# and the README table is rebuilt after each push to main by "Rebuild README".
+# and the README table is rebuilt by "Rebuild README" after each push to main and
+# each merge run.
 on:
   pull_request:
   push:
