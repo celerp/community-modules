@@ -198,6 +198,9 @@ def _repo_problems(entry: dict, gh) -> tuple[str, str, list[str]]:
         raise _Stop([f"repo {_q(entry['repo'])} now points to {_q(info.get('full_name'))}. "
                      "Set repo to the repository's current address."])
     problems = []
+    if not entry["license"].strip():
+        problems.append("The entry's license is blank. Name the license in your repository's "
+                        "license file.")
     default = info.get("default_branch") or "main"
     try:
         compare = gh.get(f"/repos/{owner}/{name}/compare/{default}...{sha}")

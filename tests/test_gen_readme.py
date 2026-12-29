@@ -6,7 +6,7 @@ import string
 import unittest
 
 from fakes import ROOT, SHA_A, entry
-from gen_readme import regenerate
+from gen_readme import plain, regenerate
 
 README = "# Top\n\n<!-- modules:begin -->\nstale\n<!-- modules:end -->\n\nTail.\n"
 
@@ -30,14 +30,17 @@ class Regenerate(unittest.TestCase):
         self.assertIn("[celerp.com/x](https://www.celerp.com/x)",
                       regenerate(README, {"modules": [official]}))
 
-    def test_the_real_readme_and_catalog_generate_every_entry_once(self):
+    def test_the_real_catalog_replaces_a_stale_table_in_the_real_readme(self):
+        begin, end = "<!-- modules:begin -->", "<!-- modules:end -->"
         text = (ROOT / "README.md").read_text(encoding="utf-8")
         index = json.loads((ROOT / "index-v2.json").read_text(encoding="utf-8"))
-        table = regenerate(text, index)
-        self.assertEqual(regenerate(table, index), table)
-        rows = table.split("<!-- modules:begin -->")[1].split("<!-- modules:end -->")[0]
-        self.assertEqual(sum(line.startswith("| ") for line in rows.splitlines()) - 1,
-                         len(index["modules"]))
+        top, tail = text.split(begin)[0], text.split(end)[1]
+        table = regenerate(f"{top}{begin}\nstale\n{end}{tail}", index)
+        self.assertEqual((table.split(begin)[0], table.split(end)[1]), (top, tail))
+        rows = table.split(begin)[1].split(end)[0].strip().splitlines()[2:]
+        self.assertEqual(len(rows), len(index["modules"]))
+        for row, module in zip(rows, index["modules"]):
+            self.assertTrue(row.startswith(f"| {plain(module['name'])} |"), row)
 
 
 ASCII_PUNCTUATION = set(string.punctuation)

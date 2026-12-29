@@ -307,10 +307,10 @@ class RepoChecks(Case):
         result = self.run_review()
         self.assertEqual((result.status, result.problems, result.flags), ("pass", [], []))
 
-    def custom_license(self, spdx):
-        self.gh.routes.update(repo_routes(spdx=spdx))
-        self.gh.downloads[archive_url()] = module_zip(module_files(license="Free to use, no resale"))
-        self.with_entry(OFFICIAL, dict(NEW, license="Free to use, no resale"), EXISTING)
+    def custom_license(self, spdx, license="Free to use, no resale"):
+        self.gh.routes[f"/repos/acme/widgets/license?ref={SHA_A}"] = {"license": {"spdx_id": spdx}}
+        self.gh.downloads[archive_url()] = module_zip(module_files(license=license))
+        self.with_entry(OFFICIAL, dict(NEW, license=license), EXISTING)
         return self.run_review()
 
     def test_license_of_the_authors_own_passes(self):
@@ -319,6 +319,11 @@ class RepoChecks(Case):
                 result = self.custom_license(spdx)
                 self.assertEqual((result.status, result.problems, result.flags),
                                  ("pass", [], []))
+
+    def test_blank_license_name_fails(self):
+        result = self.custom_license("NOASSERTION", license=" ")
+        self.assertEqual(result.status, "fail", result)
+        self.assertTrue(any("license" in p for p in result.problems), result.problems)
 
     def test_license_file_github_cannot_name_passes(self):
         self.gh.routes[f"/repos/acme/widgets/license?ref={SHA_A}"] = {"license": None}
