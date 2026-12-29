@@ -7,6 +7,8 @@ Runs in CI on every pull request. It only reads text - it never runs a module.
 index.json is the catalog format older Celerp versions read. It stays exactly
 {"schema_version": 1, "modules": []}; every listing is in index-v2.json.
 
+index-v2.json is at most 512 KB, the most Celerp reads, and no field is written twice.
+
 Policy rules on top of the index-v2.json schema:
   - every text can be stored and shown: no control characters or broken Unicode
   - ids are unique and the list is sorted by (tier rank, id)
@@ -38,11 +40,34 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 SCHEMA = json.loads((ROOT / "schema" / "index-v2.schema.json").read_text(encoding="utf-8"))
 V1_FILE = "index.json"
 V1_INDEX = {"schema_version": 1, "modules": []}
+MAX_CATALOG_BYTES = 512 * 1024  # the most Celerp reads (its ui/marketplace_catalog.py)
 TIER_RANK = {"official": 0, "verified": 1, "community": 2}
 # The repository address, with the owner and repository name as its two groups.
 REPO_URL = re.compile(SCHEMA["$defs"]["module"]["properties"]["repo"]["pattern"])
 REPO_FORMAT = ("must be the address of a public GitHub repository, exactly "
                "https://github.com/<owner>/<repository> with nothing after the repository name")
+
+
+def read_catalog(text: str) -> dict:
+    """The catalog in this text. ValueError says why Celerp or a reader could not use it."""
+    def once(pairs):
+        found = {}
+        for key, value in pairs:
+            if key in found:
+                raise ValueError(f"{key!r} is written twice in the same place. Keep one.")
+            found[key] = value
+        return found
+
+    if len(text.encode("utf-8", "surrogatepass")) > MAX_CATALOG_BYTES:
+        raise ValueError(f"it is larger than {MAX_CATALOG_BYTES // 1024} KB, the most Celerp "
+                         "reads. Remove blank space; if there is none, open an issue and a "
+                         "maintainer will make room.")
+    try:
+        return json.loads(text, object_pairs_hook=once)
+    except json.JSONDecodeError as exc:
+        raise ValueError(f"it is not valid JSON: {exc}") from None
+    except RecursionError:
+        raise ValueError("it is nested too deeply. Follow the form of the other entries.") from None
 
 
 def _ecma(pattern: str) -> re.Pattern:
@@ -217,8 +242,11 @@ def main() -> int:
         return selftest()
     failed = False
     for name, rule in ((CATALOG, check), (V1_FILE, check_v1)):
-        index = json.loads((ROOT / name).read_text(encoding="utf-8"))
-        problems = rule(index)
+        try:
+            index = read_catalog((ROOT / name).read_bytes().decode("utf-8"))
+            problems = rule(index)
+        except ValueError as exc:
+            problems = [str(exc)]
         for p in problems:
             print(f"{name}: {p}")
         if not problems:

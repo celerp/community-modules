@@ -45,7 +45,7 @@ from dataclasses import dataclass, field
 from github_api import ApiError, GitHub, NotFound, TooLarge
 from listing import CATALOG, CODEOWNERS, LISTING_FILES, code_owners, is_maintainer
 from scan_module import KINDS, manifest_node, read_manifest, scan_folder
-from validate_index import REPO_URL, check as validate
+from validate_index import REPO_URL, check as validate, read_catalog
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 MB = 1024 * 1024
@@ -54,6 +54,9 @@ MAX_ARCHIVE_BYTES = 50 * MB
 MAX_UNPACKED_BYTES = 200 * MB
 ARCHIVE_CAP_TEXT = "50 MB"
 UNPACKED_CAP_TEXT = "200 MB"
+# The most one pull request may add to the catalog: several times the longest entry, so
+# that no single listing can use up the size Celerp reads.
+MAX_ADDED_BYTES = 16 * 1024
 # A file name only Celerp itself may write into an installed module.
 RESERVED_FILES = (".celerp-premium",)
 # The module template's lint rules, at a fixed commit, with the file's sha256.
@@ -94,6 +97,12 @@ def _readable(text: str) -> bool:
 
 def _norm(text: str) -> str:
     return re.sub(r"[^a-z0-9]", "", str(text).lower().translate(LOOKALIKE))
+
+
+def _name_key(text: str) -> str:
+    """What two names are compared by: their letters, marks and digits in any script."""
+    return "".join(c for c in text.lower().translate(LOOKALIKE)
+                   if unicodedata.category(c)[0] in "LMN")
 
 
 def _owner_of(repo: str) -> str | None:
@@ -160,10 +169,19 @@ def _ownership_problems(entry: dict, old: dict | None, author: str) -> list[str]
     return problems
 
 
+def _text_problems(entry: dict) -> list[str]:
+    fields = {"name": "", "description": "", "data_access": "", "network_calls": "",
+              "license": " Name the license in your repository's license file."}
+    return [f"The entry's {name} is blank or cannot be read as written. Use visible text "
+            f"without hidden text-direction characters.{more}"
+            for name, more in fields.items() if not _readable(entry[name])]
+
+
 def _celerp_name_problems(labels: dict[str, str]) -> list[str]:
     return [f"The {label} {_q(value)} contains Celerp or a lookalike. Only Celerp's own "
             "modules may use that name; choose your own."
-            for label, value in labels.items() if "celerp" in _norm(value)]
+            for label, value in labels.items()
+            if "celerp" in _norm(re.sub(r"[I|]", "l", value))]
 
 
 def _non_ascii_flags(labels: dict[str, str]) -> list[str]:
@@ -180,11 +198,13 @@ def _taken_name_problems(entry: dict, index: dict) -> list[str]:
             continue
         if other["tier"] == "official":
             short = other["id"].removeprefix("celerp-")
-            if {_norm(mid), _norm(name)} & {_norm(short), _norm(other["name"])}:
+            if ({_name_key(mid), _name_key(name)}
+                    & {_name_key(short), _name_key(other["name"])}):
                 problems.append(
                     f"The id {_q(mid)} or name {_q(name)} matches the official module "
                     f"{_q(other['name'])} ({_q(other['id'])}). Choose a name of your own.")
-        elif _norm(name) == _norm(other["name"]) or _norm(mid) == _norm(other["id"]):
+        elif (_name_key(name) == _name_key(other["name"])
+              or _name_key(mid) == _name_key(other["id"])):
             problems.append(f"The name {_q(name)} is too close to the listed module "
                             f"{_q(other['name'])} ({_q(other['id'])}). Choose another.")
     return problems
@@ -207,10 +227,6 @@ def _repo_problems(entry: dict, gh) -> tuple[str, str, list[str]]:
         raise _Stop([f"repo {_q(entry['repo'])} now points to {_q(info.get('full_name'))}. "
                      "Set repo to the repository's current address."])
     problems = []
-    if not _readable(entry["license"]):
-        problems.append("The entry's license is blank or cannot be read as written. "
-                        "Name the license in your repository's license file, in visible text "
-                        "without hidden text-direction characters.")
     default = info.get("default_branch") or "main"
     try:
         compare = gh.get(f"/repos/{owner}/{name}/compare/{default}...{sha}")
@@ -341,10 +357,15 @@ def review(*, base: dict, head: dict, changed: list[str], author: str, associati
     notes: list[str] = []
     try:
         try:
-            head_index = json.loads(head[CATALOG])
-            base_index = json.loads(base[CATALOG])
+            head_index = read_catalog(head[CATALOG])
         except ValueError as exc:
-            raise _Stop([f"{CATALOG} is not valid JSON: {exc}"]) from None
+            raise _Stop([f"{CATALOG}: {exc}"]) from None
+        base_index = json.loads(base[CATALOG])
+        added = len(head[CATALOG].encode()) - len(base[CATALOG].encode())
+        if added > MAX_ADDED_BYTES:
+            raise _Stop([f"This pull request adds {added // 1024} KB to {CATALOG}; one listing "
+                         f"may add at most {MAX_ADDED_BYTES // 1024} KB. Remove blank space or "
+                         "shorten the entry."])
         invalid = validate(head_index)
         if invalid:
             raise _Stop([f"{CATALOG}: {p}" for p in invalid])
@@ -352,6 +373,7 @@ def review(*, base: dict, head: dict, changed: list[str], author: str, associati
         entry_id = entry["id"]
         problems += found
         problems += _ownership_problems(entry, old, author)
+        problems += _text_problems(entry)
         problems += _celerp_name_problems({"id": entry["id"], "name": entry["name"]})
         problems += _taken_name_problems(entry, head_index)
         owner, name, found = _repo_problems(entry, gh)
@@ -438,8 +460,20 @@ def comment(result: Result) -> str:
 # ── CI entry point ───────────────────────────────────────────────────────────
 
 def _git(*args: str) -> str:
-    return subprocess.run(["git", *args], cwd=ROOT, check=True, capture_output=True,
-                          text=True).stdout
+    return subprocess.run(["git", *args], cwd=ROOT, check=True,
+                          capture_output=True).stdout.decode("utf-8")
+
+
+def _listing_file(commit: str, path: str) -> str:
+    """The file's text at commit. A link or folder in its place would be read as something
+    else by every later step, so only a regular file is accepted."""
+    if not _git("ls-tree", commit, "--", path).startswith("100"):
+        raise _Stop([f"{path} must stay a regular file. Restore it from the default branch and "
+                     "add your entry to it."])
+    try:
+        return _git("show", f"{commit}:{path}")
+    except UnicodeDecodeError:
+        raise _Stop([f"{path} is not UTF-8 text. Save it as UTF-8 and push again."]) from None
 
 
 def _is_ancestor(commit: str, of: str) -> bool:
@@ -487,7 +521,7 @@ def pull_request_data(number: int, head_sha: str) -> tuple[str, list[str], dict,
     changed = [f for f in _git("diff", "-z", "--name-only", "--no-renames", base_sha,
                                merge).split("\0") if f]
     base = {f: _git("show", f"{base_sha}:{f}") for f in LISTING_FILES}
-    head = {f: _git("show", f"{merge}:{f}") for f in LISTING_FILES}
+    head = {f: _listing_file(merge, f) for f in LISTING_FILES}
     owners = code_owners(_git("show", f"{base_sha}:{CODEOWNERS}"))
     return base_sha, changed, base, head, owners
 
