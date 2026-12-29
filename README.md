@@ -54,6 +54,7 @@ exactly as described above.
 | Module | Tier | What it does | Source | Author | License |
 |---|---|---|---|---|---|
 | Equipment Maintenance | Community | Track company equipment and what\'s due for service\. | [celerp/celerp-module-template @ b69e0fa](https://github.com/celerp/celerp-module-template/tree/b69e0fa8289731fda74d134f61e7260607a717cd) | Celerp | MIT |
+| AU Payroll | Community | Australian payroll\: employees\, pay runs with PAYG withholding\, super and leave\, payslip PDFs\, ABA bank files and general ledger journals\. | [maguirelin/breezio @ e62a3dd](https://github.com/maguirelin/breezio/tree/e62a3dd5807d33f244d49727823e5fc219c3a1d4) | maguirelin | LicenseRef\-Breezio\-Proprietary |
 <!-- modules:end -->
 
 ## List your module
