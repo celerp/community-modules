@@ -54,9 +54,6 @@ MAX_ARCHIVE_BYTES = 50 * MB
 MAX_UNPACKED_BYTES = 200 * MB
 ARCHIVE_CAP_TEXT = "50 MB"
 UNPACKED_CAP_TEXT = "200 MB"
-# The most one pull request may add to the catalog: several times the longest entry, so
-# that no single listing can use up the size Celerp reads.
-MAX_ADDED_BYTES = 16 * 1024
 # A file name only Celerp itself may write into an installed module.
 RESERVED_FILES = (".celerp-premium",)
 # The module template's lint rules, at a fixed commit, with the file's sha256.
@@ -177,11 +174,19 @@ def _text_problems(entry: dict) -> list[str]:
             for name, more in fields.items() if not _readable(entry[name])]
 
 
+def _says_celerp(text: str) -> bool:
+    """Whether a word contains Celerp, or words from the start of one spell it: "My Celerp"
+    and "C.e.l.e.r.p", but not "Excel ERP"."""
+    strokes = re.sub(r"(?<=[A-Za-z0-9])[I|](?=[A-Za-z0-9])", "l", text)
+    words = [_norm(word) for word in re.split(r"[^A-Za-z0-9]+", strokes)]
+    return any("celerp" in word or "".join(words[i:]).startswith("celerp")
+               for i, word in enumerate(words))
+
+
 def _celerp_name_problems(labels: dict[str, str]) -> list[str]:
     return [f"The {label} {_q(value)} contains Celerp or a lookalike. Only Celerp's own "
             "modules may use that name; choose your own."
-            for label, value in labels.items()
-            if "celerp" in _norm(re.sub(r"[I|]", "l", value))]
+            for label, value in labels.items() if _says_celerp(value)]
 
 
 def _non_ascii_flags(labels: dict[str, str]) -> list[str]:
@@ -361,11 +366,6 @@ def review(*, base: dict, head: dict, changed: list[str], author: str, associati
         except ValueError as exc:
             raise _Stop([f"{CATALOG}: {exc}"]) from None
         base_index = json.loads(base[CATALOG])
-        added = len(head[CATALOG].encode()) - len(base[CATALOG].encode())
-        if added > MAX_ADDED_BYTES:
-            raise _Stop([f"This pull request adds {added // 1024} KB to {CATALOG}; one listing "
-                         f"may add at most {MAX_ADDED_BYTES // 1024} KB. Remove blank space or "
-                         "shorten the entry."])
         invalid = validate(head_index)
         if invalid:
             raise _Stop([f"{CATALOG}: {p}" for p in invalid])

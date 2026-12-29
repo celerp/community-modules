@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import copy
+import json
 import pathlib
 import subprocess
 import tempfile
@@ -249,10 +250,17 @@ class Naming(Case):
 
 
     def test_celerp_written_with_lookalike_strokes(self):
-        for name in ("CeIerp Payroll", "Ce|erp Pro"):
+        for name in ("CeIerp Payroll", "Ce|erp Pro", "C.e.l.e.r.p", "My Cel-ERP", "MyCe1erp"):
             with self.subTest(name=name):
                 self.with_entry(OFFICIAL, dict(NEW, name=name), EXISTING)
                 self.assertFails("Celerp")
+
+    def test_names_that_only_run_into_erp_pass(self):
+        for name in ("Excel ERP Import", "Parcel-ERP", "Finance | ERP", "Invoice I ERP",
+                     "Finance! ERP"):
+            with self.subTest(name=name):
+                self.with_entry(OFFICIAL, dict(NEW, name=name), EXISTING)
+                self.assertEqual(self.run_review().status, "pass")
 
     def test_names_in_other_scripts_are_compared_by_their_own_letters(self):
         for listed, name in (("\u5e93\u5b58", "\u85aa\u8d44"),
@@ -297,12 +305,37 @@ class CatalogText(Case):
 
     def test_one_listing_cannot_fill_the_catalog(self):
         text = self.head["index-v2.json"]
-        for pad, needle in ((" " * 17 * 1024, "may add at most 16 KB"),
-                            ("\r\n" * 9 * 1024, "may add at most 16 KB"),
+        for pad, needle in ((" " * 2 * len(text), "blank space"),
+                            ("\r\n" * len(text), "blank space"),
                             (" " * 600 * 1024, "larger than 512 KB")):
             with self.subTest(needle=needle):
                 self.head = {"index-v2.json": text + pad}
                 self.assertFails(needle)
+
+    def test_blank_space_in_the_catalog_leaves_room_for_the_next_author(self):
+        def padded(text):
+            return text + " " * (2 * len(json.dumps(json.loads(text), indent=2)) - len(text))
+        before = padded(BASE["index-v2.json"])
+        self.assertEqual(check_submission.read_catalog(before), json.loads(before))
+        added = self.head["index-v2.json"]
+        added += " " * (len(before) - len(BASE["index-v2.json"]))
+        result = review(base={"index-v2.json": before}, head={"index-v2.json": added},
+                        changed=self.changed, author="acme", association="NONE", gh=self.gh,
+                        lint=no_lint)
+        self.assertEqual(result.status, "pass", result)
+
+    def test_any_editors_formatting_passes(self):
+        catalog = json.loads(self.head["index-v2.json"])
+        for text in (json.dumps(catalog), json.dumps(catalog, indent=8),
+                     json.dumps(catalog, indent="\t"),
+                     json.dumps(catalog, indent=4).replace("\n", "\r\n")):
+            with self.subTest(text=text[:20]):
+                self.head = {"index-v2.json": text}
+                self.assertEqual(self.run_review().status, "pass")
+
+    def test_byte_order_mark_says_what_to_do(self):
+        self.head = {"index-v2.json": "\ufeff" + self.head["index-v2.json"]}
+        self.assertFails("byte order mark")
 
     def test_longest_entry_fits_in_one_listing(self):
         self.with_entry(OFFICIAL, dict(NEW, description="\U0001f600" * 299 + "a",

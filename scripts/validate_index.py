@@ -7,7 +7,8 @@ Runs in CI on every pull request. It only reads text - it never runs a module.
 index.json is the catalog format older Celerp versions read. It stays exactly
 {"schema_version": 1, "modules": []}; every listing is in index-v2.json.
 
-index-v2.json is at most 512 KB, the most Celerp reads, and no field is written twice.
+index-v2.json is at most 512 KB and 500 modules, the most Celerp reads. No field is
+written twice, and the file is not mostly blank space.
 
 Policy rules on top of the index-v2.json schema:
   - every text can be stored and shown: no control characters or broken Unicode
@@ -40,7 +41,9 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 SCHEMA = json.loads((ROOT / "schema" / "index-v2.schema.json").read_text(encoding="utf-8"))
 V1_FILE = "index.json"
 V1_INDEX = {"schema_version": 1, "modules": []}
-MAX_CATALOG_BYTES = 512 * 1024  # the most Celerp reads (its ui/marketplace_catalog.py)
+# The most Celerp reads (its ui/marketplace_catalog.py).
+MAX_CATALOG_BYTES = 512 * 1024
+MAX_MODULES = 500
 TIER_RANK = {"official": 0, "verified": 1, "community": 2}
 # The repository address, with the owner and repository name as its two groups.
 REPO_URL = re.compile(SCHEMA["$defs"]["module"]["properties"]["repo"]["pattern"])
@@ -58,12 +61,20 @@ def read_catalog(text: str) -> dict:
             found[key] = value
         return found
 
-    if len(text.encode("utf-8", "surrogatepass")) > MAX_CATALOG_BYTES:
+    if text.startswith("\ufeff"):
+        raise ValueError("it starts with a byte order mark. Save it as UTF-8 without one.")
+    size = len(text.encode("utf-8", "surrogatepass"))
+    if size > MAX_CATALOG_BYTES:
         raise ValueError(f"it is larger than {MAX_CATALOG_BYTES // 1024} KB, the most Celerp "
                          "reads. Remove blank space; if there is none, open an issue and a "
                          "maintainer will make room.")
     try:
-        return json.loads(text, object_pairs_hook=once)
+        catalog = json.loads(text, object_pairs_hook=once)
+        # Room for any editor's formatting. It grows with the listings, so blank space
+        # one author adds never leaves the next one without room.
+        if size > 2 * len(json.dumps(catalog, indent=2)):
+            raise ValueError("more than half of it is blank space. Remove the blank space.")
+        return catalog
     except json.JSONDecodeError as exc:
         raise ValueError(f"it is not valid JSON: {exc}") from None
     except RecursionError:
@@ -105,6 +116,9 @@ def check(index: dict) -> list[str]:
         return problems  # policy checks assume a schema-valid document
 
     modules = index["modules"]
+    if len(modules) > MAX_MODULES:
+        problems.append(f"it lists more than {MAX_MODULES} modules, the most Celerp reads. "
+                        "Open an issue and a maintainer will make room.")
     seen: set[str] = set()
     for m in modules:
         mid, tier = m["id"], m["tier"]
@@ -218,6 +232,12 @@ def selftest() -> int:
         "community with version": broken(lambda ms: ms[0].update(version="1.0.0")),
         "paid community": broken(lambda ms: ms[0].update(price_monthly=9)),
         "verified without sha256": broken(lambda ms: ms[0].update(tier="verified")),
+        "more modules than Celerp reads": {**base, "modules": [
+            {**base["modules"][0], "id": f"m{n:03}"} for n in range(MAX_MODULES + 1)]},
+        "homepage longer than Celerp shows": broken(
+            lambda ms: ms[0].update(homepage="https://example.com/" + "a" * 281)),
+        "feedback longer than Celerp shows": broken(
+            lambda ms: ms[0].update(feedback="https://example.com/" + "a" * 281)),
         "bad id chars": broken(lambda ms: ms[0].update(id="My Module!")),
         "unknown field": broken(lambda ms: ms[0].update(surprise=1)),
         "unsorted": broken(lambda ms: ms.insert(0, {
