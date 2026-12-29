@@ -321,7 +321,7 @@ class RepoChecks(Case):
                                  ("pass", [], []))
 
     def test_blank_license_name_fails(self):
-        for name in (" ", "\u200b", "\u2800", "\u3164", "\u115f", "...", "\u202eTIM"):
+        for name in (" ", "\u200b", "\u2800", "\u3164", "\u115f", "...", "\u202eTIM", "\u2067TIM"):
             with self.subTest(name=name):
                 result = self.custom_license("NOASSERTION", license=name)
                 self.assertEqual(result.status, "fail", result)

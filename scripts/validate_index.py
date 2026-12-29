@@ -8,6 +8,7 @@ index.json is the catalog format older Celerp versions read. It stays exactly
 {"schema_version": 1, "modules": []}; every listing is in index-v2.json.
 
 Policy rules on top of the index-v2.json schema:
+  - every text can be stored and shown: no control characters or broken Unicode
   - ids are unique and the list is sorted by (tier rank, id)
   - the "celerp-" id prefix is reserved for the official tier
   - community and verified tiers require a public repo and its commit
@@ -27,6 +28,7 @@ import json
 import pathlib
 import re
 import sys
+import unicodedata
 
 import jsonschema
 
@@ -57,6 +59,15 @@ def _pattern(validator, pattern, instance, schema):
 Validator = jsonschema.validators.extend(jsonschema.Draft202012Validator, {"pattern": _pattern})
 
 
+def _unshowable(value) -> bool:
+    """Whether any text in value holds a control character other than a tab or line
+    break, or half of a Unicode pair, which no page or file can be written with."""
+    if isinstance(value, (list, dict)):
+        return any(map(_unshowable, value.values() if isinstance(value, dict) else value))
+    return isinstance(value, str) and any(
+        unicodedata.category(c) in ("Cc", "Cs") and c not in "\t\n\r" for c in value)
+
+
 def check(index: dict) -> list[str]:
     problems: list[str] = []
     for err in Validator(SCHEMA).iter_errors(index):
@@ -75,6 +86,10 @@ def check(index: dict) -> list[str]:
         if mid in seen:
             problems.append(f"{mid}: duplicate id (ids are unique forever)")
         seen.add(mid)
+        for field, value in m.items():
+            if _unshowable(value):
+                problems.append(f"{mid}: {field} contains a control character or a broken "
+                                "Unicode character. Type the text again.")
         if mid.startswith("celerp-") and tier != "official":
             problems.append(f"{mid}: the 'celerp-' prefix is reserved for official modules")
         if tier in ("community", "verified"):
@@ -131,7 +146,12 @@ def selftest() -> int:
         mutate(doc["modules"])
         return doc
 
+    lines = broken(lambda ms: ms[0].update(description="Does things.\nIn caf\u00e9s \U0001f600"))
+    assert check(lines) == [], "line breaks, accents and emoji must pass"
+
     cases = {
+        **{f"unshowable {c!r} in {field}": broken(lambda ms, c=c, field=field: ms[0].update({field: f"A{c}"}))
+           for c in ("\ud800", "\x00", "\x1b", "\x85") for field in ("description", "license")},
         "schema version 1": {**base, "schema_version": 1},
         "author is not the repo owner": broken(lambda ms: ms[0].update(author="Someone")),
         "bad tier": broken(lambda ms: ms[0].update(tier="platinum")),

@@ -209,7 +209,8 @@ def _repo_problems(entry: dict, gh) -> tuple[str, str, list[str]]:
     problems = []
     if not _readable(entry["license"]):
         problems.append("The entry's license is blank or cannot be read as written. "
-                        "Name the license in your repository's license file, in visible text.")
+                        "Name the license in your repository's license file, in visible text "
+                        "without hidden text-direction characters.")
     default = info.get("default_branch") or "main"
     try:
         compare = gh.get(f"/repos/{owner}/{name}/compare/{default}...{sha}")
